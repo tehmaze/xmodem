@@ -6,6 +6,7 @@ import select
 import logging
 import tempfile
 import functools
+import shutil
 import subprocess
 
 import pytest
@@ -73,11 +74,13 @@ def _send_callback(total_packets, success_count, error_count):
 def test_xmodem_send_with_lrb():
     """ Using external program for receive, verify XMODEM.send(). """
     # Given,
-    _, recv_filename = tempfile.mkstemp()
+    recv_dir = tempfile.mkdtemp()
+    recv_filename = 'recv.bin'
     try:
         proc = subprocess.Popen(
             (recv_prog, '--xmodem', '--verbose', recv_filename),
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
+            cwd=recv_dir)
 
         getc = functools.partial(_proc_getc, proc=proc)
         putc = functools.partial(_proc_putc, proc=proc)
@@ -91,13 +94,13 @@ def test_xmodem_send_with_lrb():
         # Verify,
         assert status is True
         verify_binary_data(stream, padding=b'\xbb')
-        verify_binary_data(open(recv_filename, 'rb'), padding=b'\xbb')
+        with open(os.path.join(recv_dir, recv_filename), 'rb') as recv:
+            verify_binary_data(recv, padding=b'\xbb')
         proc.wait()
         assert proc.returncode == 0
 
     finally:
-        if os.path.isfile(recv_filename):
-            os.unlink(recv_filename)
+        shutil.rmtree(recv_dir, ignore_errors=True)
 
 
 @pytest.mark.skipif(send_prog is None, reason=MISSING_LSB_MSG)
@@ -135,11 +138,13 @@ def test_xmodem_recv_with_lsb():
 def test_xmodem1k_send_with_lrb():
     """ Using external program for receive, verify XMODEM1k.send(). """
     # Given,
-    _, recv_filename = tempfile.mkstemp()
+    recv_dir = tempfile.mkdtemp()
+    recv_filename = 'recv.bin'
     try:
         proc = subprocess.Popen(
             (recv_prog, '--xmodem', '--verbose', recv_filename),
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
+            cwd=recv_dir)
 
         getc = functools.partial(_proc_getc, proc=proc)
         putc = functools.partial(_proc_putc, proc=proc)
@@ -153,12 +158,13 @@ def test_xmodem1k_send_with_lrb():
         # Verify,
         assert status is True
         verify_binary_data(stream, padding=b'\xbb')
-        verify_binary_data(open(recv_filename, 'rb'), padding=b'\xbb')
+        with open(os.path.join(recv_dir, recv_filename), 'rb') as recv:
+            verify_binary_data(recv, padding=b'\xbb')
         proc.wait()
         assert proc.returncode == 0
 
     finally:
-        os.unlink(recv_filename)
+        shutil.rmtree(recv_dir, ignore_errors=True)
 
 
 @pytest.mark.skipif(send_prog is None, reason=MISSING_LSB_MSG)
@@ -199,11 +205,13 @@ def test_xmodem_send_16bit_crc_with_lrb():
     Using external program for receive, verify XMODEM.send() with 16-bit CRC.
     """
     # Given,
-    _, recv_filename = tempfile.mkstemp()
+    recv_dir = tempfile.mkdtemp()
+    recv_filename = 'recv.bin'
     try:
         proc = subprocess.Popen(
             (recv_prog, '--xmodem', '--verbose', '--with-crc', recv_filename),
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
+            cwd=recv_dir)
 
         getc = functools.partial(_proc_getc, proc=proc)
         putc = functools.partial(_proc_putc, proc=proc)
@@ -217,13 +225,13 @@ def test_xmodem_send_16bit_crc_with_lrb():
         # Verify,
         assert status is True
         verify_binary_data(stream, padding=b'\xbb')
-        verify_binary_data(open(recv_filename, 'rb'), padding=b'\xbb')
+        with open(os.path.join(recv_dir, recv_filename), 'rb') as recv:
+            verify_binary_data(recv, padding=b'\xbb')
         proc.wait()
         assert proc.returncode == 0
 
     finally:
-        if os.path.isfile(recv_filename):
-            os.unlink(recv_filename)
+        shutil.rmtree(recv_dir, ignore_errors=True)
 
 
 def test_xmodem_recv_oldstyle_checksum_with_lrb():
