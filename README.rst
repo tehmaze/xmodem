@@ -41,12 +41,32 @@ To download a file, use the ``recv`` method::
     >>> stream = open('output', 'wb')
     >>> modem.recv(stream)
 
+Command line
+============
+
+A file can also be sent or received from the command line. Like ``sb`` and
+``rb`` of lrzsz, the protocol uses stdin and stdout, so these need to be
+connected to the other side, for example with socat::
+
+    $ socat EXEC:"python3 -m xmodem send firmware.bin" /dev/ttyUSB0,raw,echo=0,b115200
+    $ socat EXEC:"python3 -m xmodem recv output.bin" /dev/ttyUSB0,raw,echo=0,b115200
+
+Use ``python3 -m xmodem -m xmodem1k send`` to send 1024 byte blocks. The exit
+status is 0 on success. This is not supported on Windows.
+
+XMODEM does not transmit the file size, so received files are padded to a
+multiple of the block size.
+
 For more information, take a look at the documentation_.
 
 .. _documentation: http://packages.python.org/xmodem/xmodem.html
 
 Changes
 =======
+Unreleased:
+   * bugfix: ``python -m xmodem`` can now send and receive files using stdin
+     and stdout, `Issue #39 <https://github.com/tehmaze/xmodem/issues/39>`_.
+
 0.5.0
    * bugfix: retry_limit was never actually triggered during the data
      transfer phase because errors never accumulated, and
