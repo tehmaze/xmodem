@@ -47,6 +47,11 @@ For more information, take a look at the documentation_.
 
 Changes
 =======
+Unreleased:
+   * bugfix: ``send()`` now stops when the receiver cancels (``CAN CAN``)
+     during the transfer, instead of resending until ``retry`` is
+     exceeded, `Issue #43 <https://github.com/tehmaze/xmodem/issues/43>`_.
+
 0.5.0
    * bugfix: retry_limit was never actually triggered during the data
      transfer phase because errors never accumulated, and
