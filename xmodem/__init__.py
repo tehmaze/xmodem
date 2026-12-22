@@ -116,6 +116,7 @@ __version__ = '0.4.5'
 
 import platform
 import logging
+import os
 import select
 import time
 import sys
@@ -690,81 +691,106 @@ class XMODEM(object):
 XMODEM1k = partial(XMODEM, mode='xmodem1k')
 
 
-def _send(mode='xmodem', filename=None, timeout=30):
-    '''Send a file (or stdin) using the selected mode.'''
+def _stdio_callbacks(timeout):
+    '''
+    Return ``getc`` and ``putc`` functions using stdin and stdout.
 
-    if filename is None:
-        si = sys.stdin
-    else:
-        si = open(filename, 'rb')
-
-    # TODO(maze): make this configurable, serial out, etc.
-    so = sys.stdout
+    File descriptors are used directly, as ``select()`` does not know about
+    data already held in the buffers of ``sys.stdin``.
+    '''
+    fd_in = sys.stdin.fileno()
+    fd_out = sys.stdout.fileno()
 
     def _getc(size, timeout=timeout):
-        read_ready, _, _ = select.select([so], [], [], timeout)
-        if read_ready:
-            data = si.read(size)
-        else:
-            data = None
-        return data
+        deadline = time.monotonic() + timeout
+        data = b''
+        while len(data) < size:
+            remaining = max(0, deadline - time.monotonic())
+            ready, _, _ = select.select([fd_in], [], [], remaining)
+            if not ready:
+                break
+            chunk = os.read(fd_in, size - len(data))
+            if not chunk:
+                if data:
+                    break
+                raise EOFError('connection closed by the other side')
+            data += chunk
+        return data or None
 
     def _putc(data, timeout=timeout):
-        _, write_ready, _ = select.select([], [si], [], timeout)
-        if write_ready:
-            si.write(data)
-            si.flush()
-            size = len(data)
-        else:
-            size = None
-        return size
+        deadline = time.monotonic() + timeout
+        data = bytes(data)
+        written = 0
+        while written < len(data):
+            remaining = max(0, deadline - time.monotonic())
+            _, ready, _ = select.select([], [fd_out], [], remaining)
+            if not ready:
+                break
+            written += os.write(fd_out, data[written:])
+        return written or None
 
-    xmodem = XMODEM(_getc, _putc, mode)
-    return xmodem.send(si)
+    return _getc, _putc
+
+
+def _send(mode, filename, timeout):
+    '''Send a file over stdin/stdout, return whether it succeeded.'''
+    with open(filename, 'rb') as stream:
+        getc, putc = _stdio_callbacks(timeout)
+        return XMODEM(getc, putc, mode).send(stream, timeout=timeout)
+
+
+def _recv(filename, timeout):
+    '''Receive a file over stdin/stdout, return whether it succeeded.'''
+    with open(filename, 'wb') as stream:
+        getc, putc = _stdio_callbacks(timeout)
+        # the packet size is chosen by the sender, so no mode is needed
+        return XMODEM(getc, putc).recv(stream, timeout=timeout) is not None
 
 
 def run():
-    '''Run the main entry point for sending and receiving files.'''
+    '''
+    Run the main entry point for sending and receiving files.
+
+    Returns the exit status, 0 on success and 1 on failure.
+    '''
     import argparse
-    import sys
 
-    platform = sys.platform.lower()
-
-    if platform.startswith('win'):
-        default_port = 'COM1'
-    else:
-        default_port = '/dev/ttyS0'
-
-    parser = argparse.ArgumentParser()
-    # parser.add_argument('-p', '--port', default=default_port,
-    #                     help='serial port')
-    # parser.add_argument('-r', '--rate', default=9600, type=int,
-    #                     help='baud rate')
-    # parser.add_argument('-b', '--bytesize', default=serial.EIGHTBITS,
-    #                     help='serial port transfer byte size')
-    # parser.add_argument('-P', '--parity', default=serial.PARITY_NONE,
-    #                     help='serial port parity')
-    # parser.add_argument('-S', '--stopbits', default=serial.STOPBITS_ONE,
-    #                     help='serial port stop bits')
+    parser = argparse.ArgumentParser(
+        prog='python -m xmodem',
+        description='Transfer a file using XMODEM over stdin and stdout.')
     parser.add_argument('-m', '--mode', default='xmodem',
-                        help='XMODEM mode (xmodem, xmodem1k)')
+                        choices=('xmodem', 'xmodem1k'),
+                        help='XMODEM mode used by send (default: %(default)s)')
     parser.add_argument('-t', '--timeout', default=30, type=int,
-                        help='I/O timeout in seconds')
+                        help='I/O timeout in seconds (default: %(default)s)')
 
     subparsers = parser.add_subparsers(dest='subcommand')
-    send_parser = subparsers.add_parser('send')
-    send_parser.add_argument('filename', nargs='?',
-                             help='filename to send, empty reads from stdin')
-    recv_parser = subparsers.add_parser('recv')
-    recv_parser.add_argument('filename', nargs='?',
-                             help='filename to receive, empty sends to stdout')
+    subparsers.required = True
+    send_parser = subparsers.add_parser('send', help='send a file')
+    send_parser.add_argument('filename', help='file to send')
+    recv_parser = subparsers.add_parser('recv', help='receive a file')
+    recv_parser.add_argument('filename',
+                             help='file to write, overwritten if it exists')
 
     options = parser.parse_args()
 
-    if options.subcommand == 'send':
-        return _send(options.mode, options.filename, options.timeout)
-    # elif options.subcommand == 'recv':
-    #     return _recv(options.mode, options.filename, options.timeout)
+    if sys.platform.startswith('win'):
+        # select() only supports sockets on Windows
+        parser.error('not supported on Windows')
+
+    try:
+        if options.subcommand == 'send':
+            success = _send(options.mode, options.filename, options.timeout)
+        else:
+            success = _recv(options.filename, options.timeout)
+    except (EOFError, OSError) as err:
+        print('xmodem: {0}'.format(err), file=sys.stderr)
+        return 1
+
+    if not success:
+        print('xmodem: transfer failed', file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == '__main__':
