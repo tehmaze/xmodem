@@ -12,7 +12,7 @@ Documentation available at http://packages.python.org/xmodem/
 
 Python Package Index (PyPI) page is available at https://pypi.python.org/pypi/xmodem
 
-xmodem has been tested with python 2.7 through python 3.11
+xmodem has been tested with python 3.10 through python 3.12
 
 Usage
 =====
@@ -22,8 +22,10 @@ example)::
 
     >>> import serial
     >>> from xmodem import XMODEM
-    >>> ser = serial.Serial('/dev/ttyUSB0', timeout=0) # or whatever port you need
+    >>> ser = serial.serial_for_url('/dev/ttyUSB0') # or whatever port you need
     >>> def getc(size, timeout=1):
+    ...     if ser.timeout != timeout:
+    ...         ser.timeout = timeout
     ...     return ser.read(size) or None
     ...
     >>> def putc(data, timeout=1):
