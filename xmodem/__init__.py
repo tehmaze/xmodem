@@ -145,7 +145,8 @@ class XMODEM(object):
         from xmodem import XMODEM
         ser = serial.serial_for_url('/dev/ttyUSB0') # or whatever you need
         def getc(size, timeout=1):
-            ser.timeout = timeout
+            if ser.timeout != timeout:
+                ser.timeout = timeout
             return ser.read(size) or None
 
         def putc(data, timeout=1):
