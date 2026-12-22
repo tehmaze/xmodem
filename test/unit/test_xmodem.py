@@ -223,6 +223,109 @@ def test_xmodem_send_succeeds_when_timeout_every_other_packet(mode, stream_data)
     assert result
 
 
+def _run_send(mode, replies, num_blocks, **kwargs):
+    """ Run send() against scripted replies, return (result, sent, unread). """
+    packet_size = {'xmodem': 128, 'xmodem1k': 1024}[mode]
+    replies = [NAK if mode == 'xmodem' else CRC] + list(replies)
+    sent = []
+
+    def mock_getc(size, timeout=1):
+        return replies.pop(0)
+
+    def mock_putc(data, timeout=1):
+        sent.append(bytes(data))
+        return len(data)
+
+    modem = XMODEM(getc=mock_getc, putc=mock_putc, mode=mode)
+    stream = BytesIO(b'x' * packet_size * num_blocks)
+    result = modem.send(stream, **kwargs)
+    # reduce each block to its sequence number
+    sent = [data if len(data) == 1 else data[1] for data in sent]
+    return result, sent, replies
+
+
+@pytest.mark.parametrize('mode', ['xmodem', 'xmodem1k'])
+def test_xmodem_send_cancelled_by_can_can_at_block(mode):
+    """ Verify send() stops without resending on CAN CAN during transfer. """
+    result, sent, unread = _run_send(mode, [ACK, CAN, CAN], num_blocks=3)
+
+    assert result is False
+    assert sent == [1, 2]
+    assert not unread
+
+
+@pytest.mark.parametrize('mode', ['xmodem', 'xmodem1k'])
+def test_xmodem_send_cancelled_by_can_can_at_eot(mode):
+    """ Verify send() stops without resending on CAN CAN in reply to EOT. """
+    result, sent, unread = _run_send(mode, [ACK, CAN, CAN], num_blocks=1)
+
+    assert result is False
+    assert sent == [1, EOT]
+    assert not unread
+
+
+@pytest.mark.parametrize('mode', ['xmodem', 'xmodem1k'])
+def test_xmodem_send_single_can_does_not_abort(mode):
+    """ Verify send() ignores a lone CAN and uses the reply following it. """
+    replies = [
+        CAN, ACK,         # block 1: accepted
+        CAN, NAK, ACK,    # block 2: resent once
+        CAN, None, ACK,   # block 3: resent once
+        CAN, ACK,         # EOT: accepted
+    ]
+    result, sent, unread = _run_send(mode, replies, num_blocks=3)
+
+    assert result is True
+    assert sent == [1, 2, 2, 3, 3, EOT]
+    assert not unread
+
+
+@pytest.mark.parametrize('stall, expected_sends', [(20, 1), (90, 2)])
+def test_xmodem_send_succeeds_when_receiver_stalls(stall, expected_sends):
+    """ Verify send() waits out a receiver that is slow to ACK a block. """
+    # given a receiver on a simulated clock, stalling before it ACKs block 2,
+    clock = [0]
+    pending = [(0, NAK)]  # (time available, reply)
+    sent = []
+    received = []
+
+    def mock_getc(size, timeout=1):
+        if pending and pending[0][0] <= clock[0] + timeout:
+            available, reply = pending.pop(0)
+            clock[0] = max(clock[0], available)
+            return reply
+        clock[0] += timeout
+        return None
+
+    def mock_putc(data, timeout=1):
+        data = bytes(data)
+        if data == EOT:
+            pending.append((clock[0], ACK))
+            return len(data)
+        sequence = data[1]
+        sent.append(sequence)
+        ready = max([clock[0]] + [when for when, _ in pending])
+        if sequence == len(received) + 1:
+            received.append(data[3:-1])
+            if sequence == 2:
+                ready += stall
+        # a duplicate block is ACKed, but not stored again
+        pending.append((ready, ACK))
+        return len(data)
+
+    payload = b''.join(bytes([n]) * 128 for n in range(4))
+    modem = XMODEM(getc=mock_getc, putc=mock_putc)
+
+    # exercise
+    result = modem.send(BytesIO(payload), timeout=60)
+
+    # verify
+    assert result is True
+    assert b''.join(received) == payload
+    assert sent.count(2) == expected_sends
+    assert clock[0] == stall
+
+
 def _make_block(sequence, packet_size, data=None, crc_mode=1, corrupt_crc=False):
     """
     Build a complete XMODEM data block (sequence + payload + checksum).

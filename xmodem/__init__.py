@@ -233,7 +233,7 @@ class XMODEM(object):
             True
 
         Returns ``True`` upon successful transmission or ``False`` in case of
-        failure.
+        failure or when canceled by the receiver.
 
         :param stream: The stream object to send data from.
         :type stream: stream (file, etc.)
@@ -325,7 +325,11 @@ class XMODEM(object):
             while True:
                 self.log.debug('send: block %d', sequence)
                 self.putc(header + data + checksum)
-                char = self.getc(1, timeout)
+                char = self._get_send_reply(timeout)
+                if char == CAN:
+                    self.log.info('Transmission canceled: received 2xCAN '
+                                  'at block %d', sequence)
+                    return False
                 if char == ACK:
                     success_count += 1
                     if callable(callback):
@@ -354,7 +358,10 @@ class XMODEM(object):
             self.putc(EOT)
 
             # An ACK should be returned
-            char = self.getc(1, timeout)
+            char = self._get_send_reply(timeout)
+            if char == CAN:
+                self.log.info('Transmission canceled: received 2xCAN at EOT')
+                return False
             if char == ACK:
                 break
             else:
@@ -369,6 +376,20 @@ class XMODEM(object):
 
         self.log.info('Transmission successful (ACK received).')
         return True
+
+    def _get_send_reply(self, timeout):
+        '''
+        Read the receiver's reply to a block or EOT.
+
+        A single CAN may be line noise, so it is skipped and the following
+        reply is returned instead. ``CAN`` is only returned when two were
+        received in a row, meaning that the receiver canceled the transfer.
+        '''
+        char = self.getc(1, timeout)
+        if char == CAN:
+            self.log.debug('received CAN, awaiting second CAN')
+            char = self.getc(1, timeout)
+        return char
 
     def _make_send_header(self, packet_size, sequence):
         assert packet_size in (128, 1024), packet_size
